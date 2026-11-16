@@ -1,12 +1,13 @@
 {
-  "name": "frambuesatrack",
+  "name": "frambuesa",
   "version": "1.0.0",
-  "description": "Web Service multibase (PostgreSQL + MongoDB + Redis) para trazabilidad de ranchos de frambuesa",
+  "description": "Servicio web multibase (PostgreSQL, MongoDB y Redis) para el control de ranchos de frambuesa",
   "private": true,
-  "main": "app.js",
+  "main": "servidor.js",
   "scripts": {
-    "start": "node app.js",
-    "dev": "node --watch app.js"
+    "start": "node servidor.js",
+    "desarrollo": "node --watch servidor.js",
+    "sembrar": "node sembrar.js"
   },
   "engines": { "node": ">=20" },
   "dependencies": {

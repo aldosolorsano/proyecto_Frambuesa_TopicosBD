@@ -1,151 +1,165 @@
-// Recurso RANCHOS  ->  PostgreSQL
 const express = require('express');
-const { pool } = require('../db');
-const { esTexto, esNumero, esEntero, existeProductor, errorServidor } = require('../utilidades');
+const { postgres } = require('../conexiones');
+const { existeProductor, manejarError } = require('../utilidades');
 
-const router = express.Router();
+const enrutador = express.Router();
 
-const VARIEDADES = ['heritage', 'tulameen', 'meeker', 'adelita', 'otra'];
-const TIPOS_CULTIVO = ['macrotunel', 'invernadero', 'campo_abierto'];
+const variedades = ['heritage', 'tulameen', 'meeker', 'adelita', 'otra'];
+const cultivos = ['macrotunel', 'invernadero', 'campo_abierto'];
 
-function validar(d, esNuevo) {
-  if (esNuevo || d.productor_id !== undefined) {
-    if (!esEntero(d.productor_id)) return 'productor_id es requerido y debe ser entero';
+function revisar(datos, nuevo) {
+  if (nuevo || datos.productor_id !== undefined) {
+    if (!Number.isInteger(datos.productor_id)) {
+      return 'productor_id debe ser un numero entero';
+    }
   }
-  if (esNuevo || d.nombre !== undefined) {
-    if (!esTexto(d.nombre)) return 'nombre es requerido y debe ser texto';
+  if (nuevo || datos.nombre !== undefined) {
+    if (typeof datos.nombre !== 'string' || datos.nombre.trim() === '') {
+      return 'El nombre es obligatorio';
+    }
   }
-  if (esNuevo || d.hectareas !== undefined) {
-    if (!esNumero(d.hectareas) || d.hectareas <= 0) return 'hectareas es requerido y debe ser mayor a 0';
+  if (nuevo || datos.hectareas !== undefined) {
+    if (typeof datos.hectareas !== 'number' || datos.hectareas <= 0) {
+      return 'Las hectareas deben ser un numero mayor a 0';
+    }
   }
-  if (d.variedad !== undefined && !VARIEDADES.includes(d.variedad)) {
-    return 'variedad debe ser una de: ' + VARIEDADES.join(', ');
+  if (datos.variedad !== undefined && !variedades.includes(datos.variedad)) {
+    return 'Variedad no valida, usa: ' + variedades.join(', ');
   }
-  if (d.tipo_cultivo !== undefined && !TIPOS_CULTIVO.includes(d.tipo_cultivo)) {
-    return 'tipo_cultivo debe ser uno de: ' + TIPOS_CULTIVO.join(', ');
+  if (datos.tipo_cultivo !== undefined && !cultivos.includes(datos.tipo_cultivo)) {
+    return 'Tipo de cultivo no valido, usa: ' + cultivos.join(', ');
   }
-  if (d.latitud !== undefined && (!esNumero(d.latitud) || d.latitud < -90 || d.latitud > 90)) {
-    return 'latitud debe ser un número entre -90 y 90';
+  if (datos.latitud !== undefined && typeof datos.latitud !== 'number') {
+    return 'La latitud debe ser un numero';
   }
-  if (d.longitud !== undefined && (!esNumero(d.longitud) || d.longitud < -180 || d.longitud > 180)) {
-    return 'longitud debe ser un número entre -180 y 180';
+  if (datos.longitud !== undefined && typeof datos.longitud !== 'number') {
+    return 'La longitud debe ser un numero';
   }
   return null;
 }
 
-// GET /api/ranchos  (filtro opcional: ?productor_id=1)
-router.get('/', async (req, res) => {
+enrutador.get('/', async function (peticion, respuesta) {
   try {
-    let sql = 'SELECT * FROM ranchos WHERE 1 = 1';
+    let consulta = 'SELECT * FROM ranchos WHERE 1 = 1';
     const valores = [];
 
-    if (req.query.incluir_eliminados !== 'true') sql += ' AND eliminado = FALSE';
-    if (req.query.productor_id) {
-      valores.push(req.query.productor_id);
-      sql += ' AND productor_id = $' + valores.length;
+    if (peticion.query.incluir_eliminados !== 'true') {
+      consulta += ' AND eliminado = FALSE';
     }
-    sql += ' ORDER BY id';
+    if (peticion.query.productor_id) {
+      valores.push(peticion.query.productor_id);
+      consulta += ' AND productor_id = $' + valores.length;
+    }
+    consulta += ' ORDER BY id';
 
-    const resultado = await pool.query(sql, valores);
-    res.json(resultado.rows);
+    const resultado = await postgres.query(consulta, valores);
+    respuesta.json(resultado.rows);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// GET /api/ranchos/:id
-router.get('/:id', async (req, res) => {
+enrutador.get('/:id', async function (peticion, respuesta) {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(404).json({ error: 'Rancho no encontrado' });
+    const id = Number(peticion.params.id);
+    if (!Number.isInteger(id)) {
+      return respuesta.status(404).json({ error: 'Rancho no encontrado' });
+    }
 
-    let sql = 'SELECT * FROM ranchos WHERE id = $1';
-    if (req.query.incluir_eliminados !== 'true') sql += ' AND eliminado = FALSE';
+    let consulta = 'SELECT * FROM ranchos WHERE id = $1';
+    if (peticion.query.incluir_eliminados !== 'true') {
+      consulta += ' AND eliminado = FALSE';
+    }
 
-    const resultado = await pool.query(sql, [id]);
-    if (resultado.rows.length === 0) return res.status(404).json({ error: 'Rancho no encontrado' });
-    res.json(resultado.rows[0]);
+    const resultado = await postgres.query(consulta, [id]);
+    if (resultado.rows.length === 0) {
+      return respuesta.status(404).json({ error: 'Rancho no encontrado' });
+    }
+    respuesta.json(resultado.rows[0]);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// POST /api/ranchos
-router.post('/', async (req, res) => {
+enrutador.post('/', async function (peticion, respuesta) {
   try {
-    const d = req.body;
-    const problema = validar(d, true);
-    if (problema) return res.status(400).json({ error: problema });
+    const datos = peticion.body;
 
-    if (!(await existeProductor(d.productor_id))) {
-      return res.status(422).json({ error: 'No existe un productor activo con id ' + d.productor_id });
+    const problema = revisar(datos, true);
+    if (problema) {
+      return respuesta.status(400).json({ error: problema });
+    }
+    if (!(await existeProductor(datos.productor_id))) {
+      return respuesta.status(422).json({ error: 'No existe el productor ' + datos.productor_id });
     }
 
-    const resultado = await pool.query(
-      `INSERT INTO ranchos (productor_id, nombre, hectareas, variedad, tipo_cultivo, latitud, longitud)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [d.productor_id, d.nombre, d.hectareas, d.variedad, d.tipo_cultivo, d.latitud, d.longitud]
+    const resultado = await postgres.query(
+      'INSERT INTO ranchos (productor_id, nombre, hectareas, variedad, tipo_cultivo, latitud, longitud) ' +
+        'VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
+      [datos.productor_id, datos.nombre, datos.hectareas, datos.variedad, datos.tipo_cultivo, datos.latitud, datos.longitud]
     );
-    res.status(201).json(resultado.rows[0]);
+    respuesta.status(201).json(resultado.rows[0]);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// PATCH /api/ranchos/:id
-router.patch('/:id', async (req, res) => {
+enrutador.patch('/:id', async function (peticion, respuesta) {
   try {
-    const id = Number(req.params.id);
-    const d = req.body;
-    if (!Number.isInteger(id)) return res.status(404).json({ error: 'Rancho no encontrado' });
-    if (Object.keys(d).length === 0) return res.status(400).json({ error: 'Envíe al menos un campo' });
+    const id = Number(peticion.params.id);
+    const datos = peticion.body;
 
-    const problema = validar(d, false);
-    if (problema) return res.status(400).json({ error: problema });
-
-    if (d.productor_id !== undefined && !(await existeProductor(d.productor_id))) {
-      return res.status(422).json({ error: 'No existe un productor activo con id ' + d.productor_id });
+    if (!Number.isInteger(id)) {
+      return respuesta.status(404).json({ error: 'Rancho no encontrado' });
+    }
+    if (Object.keys(datos).length === 0) {
+      return respuesta.status(400).json({ error: 'No se envio ningun campo' });
     }
 
-    const resultado = await pool.query(
-      `UPDATE ranchos
-       SET productor_id = COALESCE($1, productor_id),
-           nombre = COALESCE($2, nombre),
-           hectareas = COALESCE($3, hectareas),
-           variedad = COALESCE($4, variedad),
-           tipo_cultivo = COALESCE($5, tipo_cultivo),
-           latitud = COALESCE($6, latitud),
-           longitud = COALESCE($7, longitud),
-           actualizado_en = now()
-       WHERE id = $8 AND eliminado = FALSE
-       RETURNING *`,
-      [d.productor_id, d.nombre, d.hectareas, d.variedad, d.tipo_cultivo, d.latitud, d.longitud, id]
+    const problema = revisar(datos, false);
+    if (problema) {
+      return respuesta.status(400).json({ error: problema });
+    }
+    if (datos.productor_id !== undefined && !(await existeProductor(datos.productor_id))) {
+      return respuesta.status(422).json({ error: 'No existe el productor ' + datos.productor_id });
+    }
+
+    const resultado = await postgres.query(
+      'UPDATE ranchos SET productor_id = COALESCE($1, productor_id), nombre = COALESCE($2, nombre), ' +
+        'hectareas = COALESCE($3, hectareas), variedad = COALESCE($4, variedad), ' +
+        'tipo_cultivo = COALESCE($5, tipo_cultivo), latitud = COALESCE($6, latitud), ' +
+        'longitud = COALESCE($7, longitud), actualizado_en = now() ' +
+        'WHERE id = $8 AND eliminado = FALSE RETURNING *',
+      [datos.productor_id, datos.nombre, datos.hectareas, datos.variedad, datos.tipo_cultivo, datos.latitud, datos.longitud, id]
     );
-    if (resultado.rows.length === 0) return res.status(404).json({ error: 'Rancho no encontrado' });
-    res.json(resultado.rows[0]);
+    if (resultado.rows.length === 0) {
+      return respuesta.status(404).json({ error: 'Rancho no encontrado' });
+    }
+    respuesta.json(resultado.rows[0]);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// DELETE /api/ranchos/:id  -> borrado lógico
-router.delete('/:id', async (req, res) => {
+enrutador.delete('/:id', async function (peticion, respuesta) {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(404).json({ error: 'Rancho no encontrado' });
+    const id = Number(peticion.params.id);
+    if (!Number.isInteger(id)) {
+      return respuesta.status(404).json({ error: 'Rancho no encontrado' });
+    }
 
-    const resultado = await pool.query(
-      `UPDATE ranchos
-       SET eliminado = TRUE, eliminado_en = now(), actualizado_en = now()
-       WHERE id = $1 AND eliminado = FALSE
-       RETURNING *`,
+    const resultado = await postgres.query(
+      'UPDATE ranchos SET eliminado = TRUE, eliminado_en = now(), actualizado_en = now() ' +
+        'WHERE id = $1 AND eliminado = FALSE RETURNING *',
       [id]
     );
-    if (resultado.rows.length === 0) return res.status(404).json({ error: 'Rancho no encontrado' });
-    res.json({ mensaje: 'Registro marcado como eliminado (borrado lógico)', registro: resultado.rows[0] });
+    if (resultado.rows.length === 0) {
+      return respuesta.status(404).json({ error: 'Rancho no encontrado' });
+    }
+    respuesta.json({ mensaje: 'Rancho eliminado', registro: resultado.rows[0] });
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-module.exports = router;
+module.exports = enrutador;

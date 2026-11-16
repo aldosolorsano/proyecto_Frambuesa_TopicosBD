@@ -1,147 +1,163 @@
-// Recurso COSECHAS  ->  PostgreSQL
 const express = require('express');
-const { pool } = require('../db');
-const { esNumero, esEntero, esFecha, existeRancho, errorServidor } = require('../utilidades');
+const { postgres } = require('../conexiones');
+const { fechaValida, existeRancho, manejarError } = require('../utilidades');
 
-const router = express.Router();
+const enrutador = express.Router();
 
-const CALIDADES = ['exportacion', 'nacional', 'industrial'];
-const DESTINOS = ['fresco', 'congelado'];
+const calidades = ['exportacion', 'nacional', 'industrial'];
+const destinos = ['fresco', 'congelado'];
 
-function validar(d, esNuevo) {
-  if (esNuevo || d.rancho_id !== undefined) {
-    if (!esEntero(d.rancho_id)) return 'rancho_id es requerido y debe ser entero';
+function revisar(datos, nuevo) {
+  if (nuevo || datos.rancho_id !== undefined) {
+    if (!Number.isInteger(datos.rancho_id)) {
+      return 'rancho_id debe ser un numero entero';
+    }
   }
-  if (esNuevo || d.fecha !== undefined) {
-    if (!esFecha(d.fecha)) return 'fecha es requerida con formato AAAA-MM-DD';
+  if (nuevo || datos.fecha !== undefined) {
+    if (!fechaValida(datos.fecha)) {
+      return 'La fecha es obligatoria y debe tener el formato AAAA-MM-DD';
+    }
   }
-  if (esNuevo || d.kilos !== undefined) {
-    if (!esNumero(d.kilos) || d.kilos < 0) return 'kilos es requerido y no puede ser negativo';
+  if (nuevo || datos.kilos !== undefined) {
+    if (typeof datos.kilos !== 'number' || datos.kilos < 0) {
+      return 'Los kilos deben ser un numero y no pueden ser negativos';
+    }
   }
-  if (d.precio_kg !== undefined && (!esNumero(d.precio_kg) || d.precio_kg < 0)) {
-    return 'precio_kg debe ser un número no negativo';
+  if (datos.precio_kg !== undefined) {
+    if (typeof datos.precio_kg !== 'number' || datos.precio_kg < 0) {
+      return 'El precio por kilo debe ser un numero positivo';
+    }
   }
-  if (d.calidad !== undefined && !CALIDADES.includes(d.calidad)) {
-    return 'calidad debe ser una de: ' + CALIDADES.join(', ');
+  if (datos.calidad !== undefined && !calidades.includes(datos.calidad)) {
+    return 'Calidad no valida, usa: ' + calidades.join(', ');
   }
-  if (d.destino !== undefined && !DESTINOS.includes(d.destino)) {
-    return 'destino debe ser uno de: ' + DESTINOS.join(', ');
+  if (datos.destino !== undefined && !destinos.includes(datos.destino)) {
+    return 'Destino no valido, usa: ' + destinos.join(', ');
   }
   return null;
 }
 
-// GET /api/cosechas  (filtro opcional: ?rancho_id=1)
-router.get('/', async (req, res) => {
+enrutador.get('/', async function (peticion, respuesta) {
   try {
-    let sql = 'SELECT * FROM cosechas WHERE 1 = 1';
+    let consulta = 'SELECT * FROM cosechas WHERE 1 = 1';
     const valores = [];
 
-    if (req.query.incluir_eliminados !== 'true') sql += ' AND eliminado = FALSE';
-    if (req.query.rancho_id) {
-      valores.push(req.query.rancho_id);
-      sql += ' AND rancho_id = $' + valores.length;
+    if (peticion.query.incluir_eliminados !== 'true') {
+      consulta += ' AND eliminado = FALSE';
     }
-    sql += ' ORDER BY id';
+    if (peticion.query.rancho_id) {
+      valores.push(peticion.query.rancho_id);
+      consulta += ' AND rancho_id = $' + valores.length;
+    }
+    consulta += ' ORDER BY id';
 
-    const resultado = await pool.query(sql, valores);
-    res.json(resultado.rows);
+    const resultado = await postgres.query(consulta, valores);
+    respuesta.json(resultado.rows);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// GET /api/cosechas/:id
-router.get('/:id', async (req, res) => {
+enrutador.get('/:id', async function (peticion, respuesta) {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(404).json({ error: 'Cosecha no encontrada' });
+    const id = Number(peticion.params.id);
+    if (!Number.isInteger(id)) {
+      return respuesta.status(404).json({ error: 'Cosecha no encontrada' });
+    }
 
-    let sql = 'SELECT * FROM cosechas WHERE id = $1';
-    if (req.query.incluir_eliminados !== 'true') sql += ' AND eliminado = FALSE';
+    let consulta = 'SELECT * FROM cosechas WHERE id = $1';
+    if (peticion.query.incluir_eliminados !== 'true') {
+      consulta += ' AND eliminado = FALSE';
+    }
 
-    const resultado = await pool.query(sql, [id]);
-    if (resultado.rows.length === 0) return res.status(404).json({ error: 'Cosecha no encontrada' });
-    res.json(resultado.rows[0]);
+    const resultado = await postgres.query(consulta, [id]);
+    if (resultado.rows.length === 0) {
+      return respuesta.status(404).json({ error: 'Cosecha no encontrada' });
+    }
+    respuesta.json(resultado.rows[0]);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// POST /api/cosechas
-router.post('/', async (req, res) => {
+enrutador.post('/', async function (peticion, respuesta) {
   try {
-    const d = req.body;
-    const problema = validar(d, true);
-    if (problema) return res.status(400).json({ error: problema });
+    const datos = peticion.body;
 
-    if (!(await existeRancho(d.rancho_id))) {
-      return res.status(422).json({ error: 'No existe un rancho activo con id ' + d.rancho_id });
+    const problema = revisar(datos, true);
+    if (problema) {
+      return respuesta.status(400).json({ error: problema });
+    }
+    if (!(await existeRancho(datos.rancho_id))) {
+      return respuesta.status(422).json({ error: 'No existe el rancho ' + datos.rancho_id });
     }
 
-    const resultado = await pool.query(
-      `INSERT INTO cosechas (rancho_id, fecha, kilos, precio_kg, calidad, destino)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [d.rancho_id, d.fecha, d.kilos, d.precio_kg, d.calidad, d.destino]
+    const resultado = await postgres.query(
+      'INSERT INTO cosechas (rancho_id, fecha, kilos, precio_kg, calidad, destino) ' +
+        'VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+      [datos.rancho_id, datos.fecha, datos.kilos, datos.precio_kg, datos.calidad, datos.destino]
     );
-    res.status(201).json(resultado.rows[0]);
+    respuesta.status(201).json(resultado.rows[0]);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// PATCH /api/cosechas/:id
-router.patch('/:id', async (req, res) => {
+enrutador.patch('/:id', async function (peticion, respuesta) {
   try {
-    const id = Number(req.params.id);
-    const d = req.body;
-    if (!Number.isInteger(id)) return res.status(404).json({ error: 'Cosecha no encontrada' });
-    if (Object.keys(d).length === 0) return res.status(400).json({ error: 'Envíe al menos un campo' });
+    const id = Number(peticion.params.id);
+    const datos = peticion.body;
 
-    const problema = validar(d, false);
-    if (problema) return res.status(400).json({ error: problema });
-
-    if (d.rancho_id !== undefined && !(await existeRancho(d.rancho_id))) {
-      return res.status(422).json({ error: 'No existe un rancho activo con id ' + d.rancho_id });
+    if (!Number.isInteger(id)) {
+      return respuesta.status(404).json({ error: 'Cosecha no encontrada' });
+    }
+    if (Object.keys(datos).length === 0) {
+      return respuesta.status(400).json({ error: 'No se envio ningun campo' });
     }
 
-    const resultado = await pool.query(
-      `UPDATE cosechas
-       SET rancho_id = COALESCE($1, rancho_id),
-           fecha = COALESCE($2, fecha),
-           kilos = COALESCE($3, kilos),
-           precio_kg = COALESCE($4, precio_kg),
-           calidad = COALESCE($5, calidad),
-           destino = COALESCE($6, destino),
-           actualizado_en = now()
-       WHERE id = $7 AND eliminado = FALSE
-       RETURNING *`,
-      [d.rancho_id, d.fecha, d.kilos, d.precio_kg, d.calidad, d.destino, id]
+    const problema = revisar(datos, false);
+    if (problema) {
+      return respuesta.status(400).json({ error: problema });
+    }
+    if (datos.rancho_id !== undefined && !(await existeRancho(datos.rancho_id))) {
+      return respuesta.status(422).json({ error: 'No existe el rancho ' + datos.rancho_id });
+    }
+
+    const resultado = await postgres.query(
+      'UPDATE cosechas SET rancho_id = COALESCE($1, rancho_id), fecha = COALESCE($2, fecha), ' +
+        'kilos = COALESCE($3, kilos), precio_kg = COALESCE($4, precio_kg), calidad = COALESCE($5, calidad), ' +
+        'destino = COALESCE($6, destino), actualizado_en = now() ' +
+        'WHERE id = $7 AND eliminado = FALSE RETURNING *',
+      [datos.rancho_id, datos.fecha, datos.kilos, datos.precio_kg, datos.calidad, datos.destino, id]
     );
-    if (resultado.rows.length === 0) return res.status(404).json({ error: 'Cosecha no encontrada' });
-    res.json(resultado.rows[0]);
+    if (resultado.rows.length === 0) {
+      return respuesta.status(404).json({ error: 'Cosecha no encontrada' });
+    }
+    respuesta.json(resultado.rows[0]);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// DELETE /api/cosechas/:id  -> borrado lógico
-router.delete('/:id', async (req, res) => {
+enrutador.delete('/:id', async function (peticion, respuesta) {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(404).json({ error: 'Cosecha no encontrada' });
+    const id = Number(peticion.params.id);
+    if (!Number.isInteger(id)) {
+      return respuesta.status(404).json({ error: 'Cosecha no encontrada' });
+    }
 
-    const resultado = await pool.query(
-      `UPDATE cosechas
-       SET eliminado = TRUE, eliminado_en = now(), actualizado_en = now()
-       WHERE id = $1 AND eliminado = FALSE
-       RETURNING *`,
+    const resultado = await postgres.query(
+      'UPDATE cosechas SET eliminado = TRUE, eliminado_en = now(), actualizado_en = now() ' +
+        'WHERE id = $1 AND eliminado = FALSE RETURNING *',
       [id]
     );
-    if (resultado.rows.length === 0) return res.status(404).json({ error: 'Cosecha no encontrada' });
-    res.json({ mensaje: 'Registro marcado como eliminado (borrado lógico)', registro: resultado.rows[0] });
+    if (resultado.rows.length === 0) {
+      return respuesta.status(404).json({ error: 'Cosecha no encontrada' });
+    }
+    respuesta.json({ mensaje: 'Cosecha eliminada', registro: resultado.rows[0] });
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-module.exports = router;
+module.exports = enrutador;

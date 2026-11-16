@@ -1,152 +1,182 @@
-// Recurso PLAGAS  ->  MongoDB
 const express = require('express');
 const { ObjectId } = require('mongodb');
-const { getMongo } = require('../db');
-const { esTexto, esEntero, esFecha, existeRancho, errorServidor } = require('../utilidades');
+const { obtenerMongo } = require('../conexiones');
+const { fechaValida, esObjeto, existeRancho, manejarError } = require('../utilidades');
 
-const router = express.Router();
+const enrutador = express.Router();
 
-const CAMPOS = ['rancho_id', 'tipo', 'severidad', 'fecha_detectada', 'estado', 'tratamiento'];
-const SEVERIDADES = ['baja', 'media', 'alta'];
-const ESTADOS = ['activa', 'controlada'];
+const campos = ['rancho_id', 'tipo', 'severidad', 'fecha_detectada', 'estado', 'tratamiento'];
+const severidades = ['baja', 'media', 'alta'];
+const estados = ['activa', 'controlada'];
 
-function validar(d, esNuevo) {
-  if (esNuevo || d.rancho_id !== undefined) {
-    if (!esEntero(d.rancho_id)) return 'rancho_id es requerido y debe ser entero';
+function revisar(datos, nuevo) {
+  if (nuevo || datos.rancho_id !== undefined) {
+    if (!Number.isInteger(datos.rancho_id)) {
+      return 'rancho_id debe ser un numero entero';
+    }
   }
-  if (esNuevo || d.tipo !== undefined) {
-    if (!esTexto(d.tipo)) return 'tipo es requerido y debe ser texto';
+  if (nuevo || datos.tipo !== undefined) {
+    if (typeof datos.tipo !== 'string' || datos.tipo.trim() === '') {
+      return 'El tipo de plaga es obligatorio';
+    }
   }
-  if (esNuevo || d.severidad !== undefined) {
-    if (!SEVERIDADES.includes(d.severidad)) return 'severidad debe ser una de: ' + SEVERIDADES.join(', ');
+  if (nuevo || datos.severidad !== undefined) {
+    if (!severidades.includes(datos.severidad)) {
+      return 'Severidad no valida, usa: ' + severidades.join(', ');
+    }
   }
-  if (esNuevo || d.fecha_detectada !== undefined) {
-    if (!esFecha(d.fecha_detectada)) return 'fecha_detectada es requerida con formato AAAA-MM-DD';
+  if (nuevo || datos.fecha_detectada !== undefined) {
+    if (!fechaValida(datos.fecha_detectada)) {
+      return 'La fecha_detectada es obligatoria y debe tener el formato AAAA-MM-DD';
+    }
   }
-  if (d.estado !== undefined && !ESTADOS.includes(d.estado)) {
-    return 'estado debe ser uno de: ' + ESTADOS.join(', ');
+  if (datos.estado !== undefined && !estados.includes(datos.estado)) {
+    return 'Estado no valido, usa: ' + estados.join(', ');
   }
-  if (d.tratamiento !== undefined && (typeof d.tratamiento !== 'object' || d.tratamiento === null || Array.isArray(d.tratamiento))) {
-    return 'tratamiento debe ser un objeto';
+  if (datos.tratamiento !== undefined && !esObjeto(datos.tratamiento)) {
+    return 'El tratamiento debe ser un objeto';
   }
   return null;
 }
 
-// GET /api/plagas  (filtros opcionales: ?rancho_id=1&estado=activa)
-router.get('/', async (req, res) => {
+enrutador.get('/', async function (peticion, respuesta) {
   try {
-    const db = await getMongo();
+    const bd = await obtenerMongo();
     const filtro = {};
 
-    if (req.query.incluir_eliminados !== 'true') filtro.eliminado = { $ne: true };
-    if (req.query.rancho_id) filtro.rancho_id = Number(req.query.rancho_id);
-    if (req.query.estado) filtro.estado = req.query.estado;
+    if (peticion.query.incluir_eliminados !== 'true') {
+      filtro.eliminado = { $ne: true };
+    }
+    if (peticion.query.rancho_id) {
+      filtro.rancho_id = Number(peticion.query.rancho_id);
+    }
+    if (peticion.query.estado) {
+      filtro.estado = peticion.query.estado;
+    }
 
-    const documentos = await db.collection('plagas').find(filtro).toArray();
-    res.json(documentos);
+    const plagas = await bd.collection('plagas').find(filtro).toArray();
+    respuesta.json(plagas);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// GET /api/plagas/:id
-router.get('/:id', async (req, res) => {
+enrutador.get('/:id', async function (peticion, respuesta) {
   try {
-    if (!ObjectId.isValid(req.params.id)) return res.status(404).json({ error: 'Plaga no encontrada' });
+    if (!ObjectId.isValid(peticion.params.id)) {
+      return respuesta.status(404).json({ error: 'Plaga no encontrada' });
+    }
 
-    const db = await getMongo();
-    const filtro = { _id: new ObjectId(req.params.id) };
-    if (req.query.incluir_eliminados !== 'true') filtro.eliminado = { $ne: true };
+    const bd = await obtenerMongo();
+    const filtro = { _id: new ObjectId(peticion.params.id) };
+    if (peticion.query.incluir_eliminados !== 'true') {
+      filtro.eliminado = { $ne: true };
+    }
 
-    const documento = await db.collection('plagas').findOne(filtro);
-    if (!documento) return res.status(404).json({ error: 'Plaga no encontrada' });
-    res.json(documento);
+    const plaga = await bd.collection('plagas').findOne(filtro);
+    if (!plaga) {
+      return respuesta.status(404).json({ error: 'Plaga no encontrada' });
+    }
+    respuesta.json(plaga);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// POST /api/plagas
-router.post('/', async (req, res) => {
+enrutador.post('/', async function (peticion, respuesta) {
   try {
-    const d = req.body;
-    const problema = validar(d, true);
-    if (problema) return res.status(400).json({ error: problema });
+    const datos = peticion.body;
 
-    if (!(await existeRancho(d.rancho_id))) {
-      return res.status(422).json({ error: 'No existe un rancho activo con id ' + d.rancho_id });
+    const problema = revisar(datos, true);
+    if (problema) {
+      return respuesta.status(400).json({ error: problema });
+    }
+    if (!(await existeRancho(datos.rancho_id))) {
+      return respuesta.status(422).json({ error: 'No existe el rancho ' + datos.rancho_id });
     }
 
     const nueva = {
-      rancho_id: d.rancho_id,
-      tipo: d.tipo,
-      severidad: d.severidad,
-      fecha_detectada: d.fecha_detectada,
-      estado: d.estado,
-      tratamiento: d.tratamiento,
+      rancho_id: datos.rancho_id,
+      tipo: datos.tipo,
+      severidad: datos.severidad,
+      fecha_detectada: datos.fecha_detectada,
+      estado: datos.estado,
+      tratamiento: datos.tratamiento,
       eliminado: false,
       creado_en: new Date(),
       actualizado_en: new Date(),
     };
 
-    const db = await getMongo();
-    const resultado = await db.collection('plagas').insertOne(nueva);
+    const bd = await obtenerMongo();
+    const resultado = await bd.collection('plagas').insertOne(nueva);
     nueva._id = resultado.insertedId;
-    res.status(201).json(nueva);
+    respuesta.status(201).json(nueva);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// PATCH /api/plagas/:id
-router.patch('/:id', async (req, res) => {
+enrutador.patch('/:id', async function (peticion, respuesta) {
   try {
-    const d = req.body;
-    if (!ObjectId.isValid(req.params.id)) return res.status(404).json({ error: 'Plaga no encontrada' });
+    const datos = peticion.body;
 
-    const problema = validar(d, false);
-    if (problema) return res.status(400).json({ error: problema });
+    if (!ObjectId.isValid(peticion.params.id)) {
+      return respuesta.status(404).json({ error: 'Plaga no encontrada' });
+    }
+
+    const problema = revisar(datos, false);
+    if (problema) {
+      return respuesta.status(400).json({ error: problema });
+    }
 
     const cambios = {};
-    for (const campo of CAMPOS) {
-      if (d[campo] !== undefined) cambios[campo] = d[campo];
+    for (let i = 0; i < campos.length; i++) {
+      if (datos[campos[i]] !== undefined) {
+        cambios[campos[i]] = datos[campos[i]];
+      }
     }
-    if (Object.keys(cambios).length === 0) return res.status(400).json({ error: 'Envíe al menos un campo' });
-
+    if (Object.keys(cambios).length === 0) {
+      return respuesta.status(400).json({ error: 'No se envio ningun campo' });
+    }
     if (cambios.rancho_id !== undefined && !(await existeRancho(cambios.rancho_id))) {
-      return res.status(422).json({ error: 'No existe un rancho activo con id ' + cambios.rancho_id });
+      return respuesta.status(422).json({ error: 'No existe el rancho ' + cambios.rancho_id });
     }
     cambios.actualizado_en = new Date();
 
-    const db = await getMongo();
-    const documento = await db.collection('plagas').findOneAndUpdate(
-      { _id: new ObjectId(req.params.id), eliminado: { $ne: true } },
+    const bd = await obtenerMongo();
+    const plaga = await bd.collection('plagas').findOneAndUpdate(
+      { _id: new ObjectId(peticion.params.id), eliminado: { $ne: true } },
       { $set: cambios },
       { returnDocument: 'after' }
     );
-    if (!documento) return res.status(404).json({ error: 'Plaga no encontrada' });
-    res.json(documento);
+    if (!plaga) {
+      return respuesta.status(404).json({ error: 'Plaga no encontrada' });
+    }
+    respuesta.json(plaga);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// DELETE /api/plagas/:id  -> borrado lógico
-router.delete('/:id', async (req, res) => {
+enrutador.delete('/:id', async function (peticion, respuesta) {
   try {
-    if (!ObjectId.isValid(req.params.id)) return res.status(404).json({ error: 'Plaga no encontrada' });
+    if (!ObjectId.isValid(peticion.params.id)) {
+      return respuesta.status(404).json({ error: 'Plaga no encontrada' });
+    }
 
-    const db = await getMongo();
-    const documento = await db.collection('plagas').findOneAndUpdate(
-      { _id: new ObjectId(req.params.id), eliminado: { $ne: true } },
+    const bd = await obtenerMongo();
+    const plaga = await bd.collection('plagas').findOneAndUpdate(
+      { _id: new ObjectId(peticion.params.id), eliminado: { $ne: true } },
       { $set: { eliminado: true, eliminado_en: new Date(), actualizado_en: new Date() } },
       { returnDocument: 'after' }
     );
-    if (!documento) return res.status(404).json({ error: 'Plaga no encontrada' });
-    res.json({ mensaje: 'Registro marcado como eliminado (borrado lógico)', registro: documento });
+    if (!plaga) {
+      return respuesta.status(404).json({ error: 'Plaga no encontrada' });
+    }
+    respuesta.json({ mensaje: 'Plaga eliminada', registro: plaga });
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-module.exports = router;
+module.exports = enrutador;

@@ -1,34 +1,40 @@
-// Recurso LECTURAS (sensores)  ->  Redis
-//   lecturas:<id>   -> texto JSON con la lectura
-//   lecturas:ids    -> conjunto (SET) con todos los ids, sirve para listar
 const express = require('express');
 const { randomUUID } = require('crypto');
-const { redis } = require('../db');
-const { esTexto, esNumero, esEntero, existeRancho, leerLecturas, errorServidor } = require('../utilidades');
+const { redis } = require('../conexiones');
+const { existeRancho, leerLecturas, manejarError } = require('../utilidades');
 
-const router = express.Router();
+const enrutador = express.Router();
 
-const CAMPOS = ['rancho_id', 'sensor', 'valor', 'unidad'];
-const SENSORES = ['temperatura_tunel', 'humedad_relativa', 'humedad_suelo', 'temperatura_camara_fria'];
+const campos = ['rancho_id', 'sensor', 'valor', 'unidad'];
+const sensores = ['temperatura_tunel', 'humedad_relativa', 'humedad_suelo', 'temperatura_camara_fria'];
 
-function validar(d, esNuevo) {
-  if (esNuevo || d.rancho_id !== undefined) {
-    if (!esEntero(d.rancho_id)) return 'rancho_id es requerido y debe ser entero';
+function revisar(datos, nuevo) {
+  if (nuevo || datos.rancho_id !== undefined) {
+    if (!Number.isInteger(datos.rancho_id)) {
+      return 'rancho_id debe ser un numero entero';
+    }
   }
-  if (esNuevo || d.sensor !== undefined) {
-    if (!SENSORES.includes(d.sensor)) return 'sensor debe ser uno de: ' + SENSORES.join(', ');
+  if (nuevo || datos.sensor !== undefined) {
+    if (!sensores.includes(datos.sensor)) {
+      return 'Sensor no valido, usa: ' + sensores.join(', ');
+    }
   }
-  if (esNuevo || d.valor !== undefined) {
-    if (!esNumero(d.valor)) return 'valor es requerido y debe ser numérico';
+  if (nuevo || datos.valor !== undefined) {
+    if (typeof datos.valor !== 'number') {
+      return 'El valor debe ser un numero';
+    }
   }
-  if (d.unidad !== undefined && !esTexto(d.unidad)) return 'unidad debe ser texto';
-  if (esNuevo && d.ttl_segundos !== undefined && (!esEntero(d.ttl_segundos) || d.ttl_segundos < 1)) {
-    return 'ttl_segundos debe ser un entero mayor a 0';
+  if (datos.unidad !== undefined && typeof datos.unidad !== 'string') {
+    return 'La unidad debe ser texto';
+  }
+  if (nuevo && datos.segundos_vida !== undefined) {
+    if (!Number.isInteger(datos.segundos_vida) || datos.segundos_vida <= 0) {
+      return 'segundos_vida debe ser un numero entero mayor a 0';
+    }
   }
   return null;
 }
 
-// Busca una lectura por id; devuelve null si no existe o está eliminada
 async function buscarLectura(id) {
   const texto = await redis.get('lecturas:' + id);
   if (texto === null) return null;
@@ -37,116 +43,123 @@ async function buscarLectura(id) {
   return lectura;
 }
 
-// GET /api/lecturas  (filtro opcional: ?rancho_id=1)
-router.get('/', async (req, res) => {
+enrutador.get('/', async function (peticion, respuesta) {
   try {
-    const lecturas = await leerLecturas(req.query.incluir_eliminados === 'true', req.query.rancho_id);
-    res.json(lecturas);
+    const verEliminados = peticion.query.incluir_eliminados === 'true';
+    const lecturas = await leerLecturas(verEliminados, peticion.query.rancho_id);
+    respuesta.json(lecturas);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// GET /api/lecturas/:id
-router.get('/:id', async (req, res) => {
+enrutador.get('/:id', async function (peticion, respuesta) {
   try {
-    const texto = await redis.get('lecturas:' + req.params.id);
-    if (texto === null) return res.status(404).json({ error: 'Lectura no encontrada' });
+    const texto = await redis.get('lecturas:' + peticion.params.id);
+    if (texto === null) {
+      return respuesta.status(404).json({ error: 'Lectura no encontrada' });
+    }
 
     const lectura = JSON.parse(texto);
-    if (lectura.eliminado && req.query.incluir_eliminados !== 'true') {
-      return res.status(404).json({ error: 'Lectura no encontrada' });
+    if (lectura.eliminado && peticion.query.incluir_eliminados !== 'true') {
+      return respuesta.status(404).json({ error: 'Lectura no encontrada' });
     }
-    res.json(lectura);
+    respuesta.json(lectura);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// POST /api/lecturas  (ttl_segundos opcional: la lectura caduca sola)
-router.post('/', async (req, res) => {
+enrutador.post('/', async function (peticion, respuesta) {
   try {
-    const d = req.body;
-    const problema = validar(d, true);
-    if (problema) return res.status(400).json({ error: problema });
+    const datos = peticion.body;
 
-    if (!(await existeRancho(d.rancho_id))) {
-      return res.status(422).json({ error: 'No existe un rancho activo con id ' + d.rancho_id });
+    const problema = revisar(datos, true);
+    if (problema) {
+      return respuesta.status(400).json({ error: problema });
+    }
+    if (!(await existeRancho(datos.rancho_id))) {
+      return respuesta.status(422).json({ error: 'No existe el rancho ' + datos.rancho_id });
     }
 
     const lectura = {
       id: randomUUID(),
-      rancho_id: d.rancho_id,
-      sensor: d.sensor,
-      valor: d.valor,
-      unidad: d.unidad,
-      ttl_segundos: d.ttl_segundos,
+      rancho_id: datos.rancho_id,
+      sensor: datos.sensor,
+      valor: datos.valor,
+      unidad: datos.unidad,
+      segundos_vida: datos.segundos_vida,
       eliminado: false,
       creado_en: new Date().toISOString(),
       actualizado_en: new Date().toISOString(),
     };
     const clave = 'lecturas:' + lectura.id;
 
-    if (d.ttl_segundos) {
-      await redis.set(clave, JSON.stringify(lectura), 'EX', d.ttl_segundos); // EX = segundos de vida
+    if (datos.segundos_vida) {
+      await redis.set(clave, JSON.stringify(lectura), 'EX', datos.segundos_vida);
     } else {
       await redis.set(clave, JSON.stringify(lectura));
     }
     await redis.sadd('lecturas:ids', lectura.id);
 
-    res.status(201).json(lectura);
+    respuesta.status(201).json(lectura);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// PATCH /api/lecturas/:id
-router.patch('/:id', async (req, res) => {
+enrutador.patch('/:id', async function (peticion, respuesta) {
   try {
-    const d = req.body;
-    const problema = validar(d, false);
-    if (problema) return res.status(400).json({ error: problema });
+    const datos = peticion.body;
 
-    const lectura = await buscarLectura(req.params.id);
-    if (!lectura) return res.status(404).json({ error: 'Lectura no encontrada' });
+    const problema = revisar(datos, false);
+    if (problema) {
+      return respuesta.status(400).json({ error: problema });
+    }
+
+    const lectura = await buscarLectura(peticion.params.id);
+    if (!lectura) {
+      return respuesta.status(404).json({ error: 'Lectura no encontrada' });
+    }
 
     let huboCambios = false;
-    for (const campo of CAMPOS) {
-      if (d[campo] !== undefined) {
-        lectura[campo] = d[campo];
+    for (let i = 0; i < campos.length; i++) {
+      if (datos[campos[i]] !== undefined) {
+        lectura[campos[i]] = datos[campos[i]];
         huboCambios = true;
       }
     }
-    if (!huboCambios) return res.status(400).json({ error: 'Envíe al menos un campo' });
-
-    if (d.rancho_id !== undefined && !(await existeRancho(d.rancho_id))) {
-      return res.status(422).json({ error: 'No existe un rancho activo con id ' + d.rancho_id });
+    if (!huboCambios) {
+      return respuesta.status(400).json({ error: 'No se envio ningun campo' });
+    }
+    if (datos.rancho_id !== undefined && !(await existeRancho(datos.rancho_id))) {
+      return respuesta.status(422).json({ error: 'No existe el rancho ' + datos.rancho_id });
     }
     lectura.actualizado_en = new Date().toISOString();
 
-    // KEEPTTL conserva el tiempo de vida que ya tenía la clave
     await redis.set('lecturas:' + lectura.id, JSON.stringify(lectura), 'KEEPTTL');
-    res.json(lectura);
+    respuesta.json(lectura);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// DELETE /api/lecturas/:id  -> borrado lógico
-router.delete('/:id', async (req, res) => {
+enrutador.delete('/:id', async function (peticion, respuesta) {
   try {
-    const lectura = await buscarLectura(req.params.id);
-    if (!lectura) return res.status(404).json({ error: 'Lectura no encontrada' });
+    const lectura = await buscarLectura(peticion.params.id);
+    if (!lectura) {
+      return respuesta.status(404).json({ error: 'Lectura no encontrada' });
+    }
 
     lectura.eliminado = true;
     lectura.eliminado_en = new Date().toISOString();
     lectura.actualizado_en = new Date().toISOString();
 
     await redis.set('lecturas:' + lectura.id, JSON.stringify(lectura), 'KEEPTTL');
-    res.json({ mensaje: 'Registro marcado como eliminado (borrado lógico)', registro: lectura });
+    respuesta.json({ mensaje: 'Lectura eliminada', registro: lectura });
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-module.exports = router;
+module.exports = enrutador;

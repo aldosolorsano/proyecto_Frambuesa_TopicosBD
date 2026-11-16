@@ -1,10 +1,8 @@
--- Esquema relacional (PostgreSQL). Borrado lógico: columnas eliminado / eliminado_en.
-
 CREATE TABLE IF NOT EXISTS productores (
   id             SERIAL PRIMARY KEY,
   nombre         TEXT NOT NULL,
   telefono       TEXT,
-  email          TEXT,
+  correo         TEXT,
   municipio      TEXT,
   eliminado      BOOLEAN NOT NULL DEFAULT FALSE,
   eliminado_en   TIMESTAMPTZ,
@@ -42,4 +40,4 @@ CREATE TABLE IF NOT EXISTS cosechas (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ranchos_productor ON ranchos(productor_id);
-CREATE INDEX IF NOT EXISTS idx_cosechas_rancho   ON cosechas(rancho_id);
+CREATE INDEX IF NOT EXISTS idx_cosechas_rancho ON cosechas(rancho_id);

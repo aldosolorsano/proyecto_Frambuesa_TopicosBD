@@ -1,154 +1,183 @@
-// Recurso INSPECCIONES  ->  MongoDB
 const express = require('express');
 const { ObjectId } = require('mongodb');
-const { getMongo } = require('../db');
-const { esTexto, esNumero, esEntero, esFecha, existeRancho, errorServidor } = require('../utilidades');
+const { obtenerMongo } = require('../conexiones');
+const { fechaValida, esObjeto, existeRancho, manejarError } = require('../utilidades');
 
-const router = express.Router();
+const enrutador = express.Router();
 
-// Campos que se pueden guardar o modificar
-const CAMPOS = ['rancho_id', 'fecha', 'inspector', 'calificacion', 'grados_brix', 'checklist', 'observaciones'];
+const campos = ['rancho_id', 'fecha', 'inspector', 'calificacion', 'grados_brix', 'lista_revision', 'observaciones'];
 
-function validar(d, esNuevo) {
-  if (esNuevo || d.rancho_id !== undefined) {
-    if (!esEntero(d.rancho_id)) return 'rancho_id es requerido y debe ser entero';
+function revisar(datos, nuevo) {
+  if (nuevo || datos.rancho_id !== undefined) {
+    if (!Number.isInteger(datos.rancho_id)) {
+      return 'rancho_id debe ser un numero entero';
+    }
   }
-  if (esNuevo || d.fecha !== undefined) {
-    if (!esFecha(d.fecha)) return 'fecha es requerida con formato AAAA-MM-DD';
+  if (nuevo || datos.fecha !== undefined) {
+    if (!fechaValida(datos.fecha)) {
+      return 'La fecha es obligatoria y debe tener el formato AAAA-MM-DD';
+    }
   }
-  if (esNuevo || d.inspector !== undefined) {
-    if (!esTexto(d.inspector)) return 'inspector es requerido y debe ser texto';
+  if (nuevo || datos.inspector !== undefined) {
+    if (typeof datos.inspector !== 'string' || datos.inspector.trim() === '') {
+      return 'El inspector es obligatorio';
+    }
   }
-  if (d.calificacion !== undefined && (!esEntero(d.calificacion) || d.calificacion < 1 || d.calificacion > 10)) {
-    return 'calificacion debe ser un entero entre 1 y 10';
+  if (datos.calificacion !== undefined) {
+    if (!Number.isInteger(datos.calificacion) || datos.calificacion < 1 || datos.calificacion > 10) {
+      return 'La calificacion debe ser un numero entero del 1 al 10';
+    }
   }
-  if (d.grados_brix !== undefined && (!esNumero(d.grados_brix) || d.grados_brix < 0 || d.grados_brix > 30)) {
-    return 'grados_brix debe ser un número entre 0 y 30';
+  if (datos.grados_brix !== undefined) {
+    if (typeof datos.grados_brix !== 'number' || datos.grados_brix < 0 || datos.grados_brix > 30) {
+      return 'Los grados brix deben ser un numero entre 0 y 30';
+    }
   }
-  if (d.checklist !== undefined && (typeof d.checklist !== 'object' || d.checklist === null || Array.isArray(d.checklist))) {
-    return 'checklist debe ser un objeto';
+  if (datos.lista_revision !== undefined && !esObjeto(datos.lista_revision)) {
+    return 'lista_revision debe ser un objeto';
   }
-  if (d.observaciones !== undefined && !esTexto(d.observaciones)) return 'observaciones debe ser texto';
+  if (datos.observaciones !== undefined && typeof datos.observaciones !== 'string') {
+    return 'Las observaciones deben ser texto';
+  }
   return null;
 }
 
-// GET /api/inspecciones  (filtro opcional: ?rancho_id=1)
-router.get('/', async (req, res) => {
+enrutador.get('/', async function (peticion, respuesta) {
   try {
-    const db = await getMongo();
+    const bd = await obtenerMongo();
     const filtro = {};
 
-    // { $ne: true } = "distinto de true": incluye los que no tienen el campo
-    if (req.query.incluir_eliminados !== 'true') filtro.eliminado = { $ne: true };
-    if (req.query.rancho_id) filtro.rancho_id = Number(req.query.rancho_id);
+    if (peticion.query.incluir_eliminados !== 'true') {
+      filtro.eliminado = { $ne: true };
+    }
+    if (peticion.query.rancho_id) {
+      filtro.rancho_id = Number(peticion.query.rancho_id);
+    }
 
-    const documentos = await db.collection('inspecciones').find(filtro).toArray();
-    res.json(documentos);
+    const inspecciones = await bd.collection('inspecciones').find(filtro).toArray();
+    respuesta.json(inspecciones);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// GET /api/inspecciones/:id
-router.get('/:id', async (req, res) => {
+enrutador.get('/:id', async function (peticion, respuesta) {
   try {
-    if (!ObjectId.isValid(req.params.id)) return res.status(404).json({ error: 'Inspección no encontrada' });
+    if (!ObjectId.isValid(peticion.params.id)) {
+      return respuesta.status(404).json({ error: 'Inspeccion no encontrada' });
+    }
 
-    const db = await getMongo();
-    const filtro = { _id: new ObjectId(req.params.id) };
-    if (req.query.incluir_eliminados !== 'true') filtro.eliminado = { $ne: true };
+    const bd = await obtenerMongo();
+    const filtro = { _id: new ObjectId(peticion.params.id) };
+    if (peticion.query.incluir_eliminados !== 'true') {
+      filtro.eliminado = { $ne: true };
+    }
 
-    const documento = await db.collection('inspecciones').findOne(filtro);
-    if (!documento) return res.status(404).json({ error: 'Inspección no encontrada' });
-    res.json(documento);
+    const inspeccion = await bd.collection('inspecciones').findOne(filtro);
+    if (!inspeccion) {
+      return respuesta.status(404).json({ error: 'Inspeccion no encontrada' });
+    }
+    respuesta.json(inspeccion);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// POST /api/inspecciones
-router.post('/', async (req, res) => {
+enrutador.post('/', async function (peticion, respuesta) {
   try {
-    const d = req.body;
-    const problema = validar(d, true);
-    if (problema) return res.status(400).json({ error: problema });
+    const datos = peticion.body;
 
-    if (!(await existeRancho(d.rancho_id))) {
-      return res.status(422).json({ error: 'No existe un rancho activo con id ' + d.rancho_id });
+    const problema = revisar(datos, true);
+    if (problema) {
+      return respuesta.status(400).json({ error: problema });
+    }
+    if (!(await existeRancho(datos.rancho_id))) {
+      return respuesta.status(422).json({ error: 'No existe el rancho ' + datos.rancho_id });
     }
 
     const nueva = {
-      rancho_id: d.rancho_id,
-      fecha: d.fecha,
-      inspector: d.inspector,
-      calificacion: d.calificacion,
-      grados_brix: d.grados_brix,
-      checklist: d.checklist,
-      observaciones: d.observaciones,
+      rancho_id: datos.rancho_id,
+      fecha: datos.fecha,
+      inspector: datos.inspector,
+      calificacion: datos.calificacion,
+      grados_brix: datos.grados_brix,
+      lista_revision: datos.lista_revision,
+      observaciones: datos.observaciones,
       eliminado: false,
       creado_en: new Date(),
       actualizado_en: new Date(),
     };
 
-    const db = await getMongo();
-    const resultado = await db.collection('inspecciones').insertOne(nueva);
+    const bd = await obtenerMongo();
+    const resultado = await bd.collection('inspecciones').insertOne(nueva);
     nueva._id = resultado.insertedId;
-    res.status(201).json(nueva);
+    respuesta.status(201).json(nueva);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// PATCH /api/inspecciones/:id
-router.patch('/:id', async (req, res) => {
+enrutador.patch('/:id', async function (peticion, respuesta) {
   try {
-    const d = req.body;
-    if (!ObjectId.isValid(req.params.id)) return res.status(404).json({ error: 'Inspección no encontrada' });
+    const datos = peticion.body;
 
-    const problema = validar(d, false);
-    if (problema) return res.status(400).json({ error: problema });
-
-    // Solo copiamos los campos permitidos que sí vinieron en la petición
-    const cambios = {};
-    for (const campo of CAMPOS) {
-      if (d[campo] !== undefined) cambios[campo] = d[campo];
+    if (!ObjectId.isValid(peticion.params.id)) {
+      return respuesta.status(404).json({ error: 'Inspeccion no encontrada' });
     }
-    if (Object.keys(cambios).length === 0) return res.status(400).json({ error: 'Envíe al menos un campo' });
 
+    const problema = revisar(datos, false);
+    if (problema) {
+      return respuesta.status(400).json({ error: problema });
+    }
+
+    const cambios = {};
+    for (let i = 0; i < campos.length; i++) {
+      if (datos[campos[i]] !== undefined) {
+        cambios[campos[i]] = datos[campos[i]];
+      }
+    }
+    if (Object.keys(cambios).length === 0) {
+      return respuesta.status(400).json({ error: 'No se envio ningun campo' });
+    }
     if (cambios.rancho_id !== undefined && !(await existeRancho(cambios.rancho_id))) {
-      return res.status(422).json({ error: 'No existe un rancho activo con id ' + cambios.rancho_id });
+      return respuesta.status(422).json({ error: 'No existe el rancho ' + cambios.rancho_id });
     }
     cambios.actualizado_en = new Date();
 
-    const db = await getMongo();
-    const documento = await db.collection('inspecciones').findOneAndUpdate(
-      { _id: new ObjectId(req.params.id), eliminado: { $ne: true } },
+    const bd = await obtenerMongo();
+    const inspeccion = await bd.collection('inspecciones').findOneAndUpdate(
+      { _id: new ObjectId(peticion.params.id), eliminado: { $ne: true } },
       { $set: cambios },
-      { returnDocument: 'after' } // devuelve el documento ya modificado
+      { returnDocument: 'after' }
     );
-    if (!documento) return res.status(404).json({ error: 'Inspección no encontrada' });
-    res.json(documento);
+    if (!inspeccion) {
+      return respuesta.status(404).json({ error: 'Inspeccion no encontrada' });
+    }
+    respuesta.json(inspeccion);
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-// DELETE /api/inspecciones/:id  -> borrado lógico
-router.delete('/:id', async (req, res) => {
+enrutador.delete('/:id', async function (peticion, respuesta) {
   try {
-    if (!ObjectId.isValid(req.params.id)) return res.status(404).json({ error: 'Inspección no encontrada' });
+    if (!ObjectId.isValid(peticion.params.id)) {
+      return respuesta.status(404).json({ error: 'Inspeccion no encontrada' });
+    }
 
-    const db = await getMongo();
-    const documento = await db.collection('inspecciones').findOneAndUpdate(
-      { _id: new ObjectId(req.params.id), eliminado: { $ne: true } },
+    const bd = await obtenerMongo();
+    const inspeccion = await bd.collection('inspecciones').findOneAndUpdate(
+      { _id: new ObjectId(peticion.params.id), eliminado: { $ne: true } },
       { $set: { eliminado: true, eliminado_en: new Date(), actualizado_en: new Date() } },
       { returnDocument: 'after' }
     );
-    if (!documento) return res.status(404).json({ error: 'Inspección no encontrada' });
-    res.json({ mensaje: 'Registro marcado como eliminado (borrado lógico)', registro: documento });
+    if (!inspeccion) {
+      return respuesta.status(404).json({ error: 'Inspeccion no encontrada' });
+    }
+    respuesta.json({ mensaje: 'Inspeccion eliminada', registro: inspeccion });
   } catch (error) {
-    errorServidor(res, error);
+    manejarError(respuesta, error);
   }
 });
 
-module.exports = router;
+module.exports = enrutador;
