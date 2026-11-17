@@ -1,8 +1,8 @@
 # Frambuesa — API multibase para ranchos de frambuesa
 
-Proyecto de la materia **Tópicos de Bases de Datos**. Servicio web REST hecho con **Node.js + Express** que guarda su información en **tres motores de base de datos distintos**.
+Proyecto de la materia **Topicos de Bases de Datos**. Servicio web REST hecho con **Node.js + Express** que guarda su información en **tres motores de base de datos distintos**.
 
-> **Proyecto publico y de autoría propia.** El repositorio debe mantenerse en modo *publico*.
+> **Proyecto publico y de autoría propia.** El repositorio se mantiene en modo *publico*.
 
 ## Motores utilizados
 
@@ -10,13 +10,13 @@ Proyecto de la materia **Tópicos de Bases de Datos**. Servicio web REST hecho c
 |---|---|---|
 | **PostgreSQL 16** | Relacional | `productores`, `ranchos`, `cosechas` |
 | **MongoDB 7** | NoSQL (documentos) | `inspecciones`, `plagas` |
-| **Redis 7** | Clave-Valor | `lecturas` (sensores) |
+| **Redis 7** | Clave-Valor | `lecturas` o sensores |
 
 ## Recursos y endpoints
 
-Los **6 recursos** tienen `GET` (lista y detalle), `POST`, `PATCH` y `DELETE`:
+Los **6 recursos** tienen `GET` lista y detalle, `POST`, `PATCH` y `DELETE`:
 
-| Recurso | Ruta | Motor | Campos (* = obligatorio) |
+| Recurso | Ruta | Motor | Campos  obligatorios |
 |---|---|---|---|
 | Productores | `/api/productores` | PostgreSQL | nombre*, telefono, correo, municipio |
 | Ranchos | `/api/ranchos` | PostgreSQL | productor_id*, nombre*, hectareas*, variedad, tipo_cultivo, latitud, longitud |
@@ -29,7 +29,7 @@ Valores permitidos: `variedad` = heritage · tulameen · meeker · adelita · ot
 
 | Método | Ruta | Descripción | Código |
 |---|---|---|---|
-| GET | `/api/{recurso}` | Lista (filtro opcional, ej. `?rancho_id=1`) | 200 |
+| GET | `/api/{recurso}` | Lista ,filtro opcional, ej. `?rancho_id=1` | 200 |
 | GET | `/api/{recurso}/{id}` | Un registro | 200 / 404 |
 | POST | `/api/{recurso}` | Crear | 201 / 400 / 422 |
 | PATCH | `/api/{recurso}/{id}` | Modificar solo lo que se envía | 200 / 400 / 404 |
