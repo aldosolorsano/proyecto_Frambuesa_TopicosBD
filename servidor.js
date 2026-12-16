@@ -137,3 +137,7 @@ aplicacion.use(function (error, peticion, respuesta, siguiente) {
 aplicacion.listen(puerto, function () {
   console.log('Servidor escuchando en http://localhost:' + puerto);
 });
+
+aplicacion.use('/api/ranchos', require('./rutas/lecturas_ultimas'));
+aplicacion.use('/api/ranchos', require('./rutas/inspecciones_resumen'));
+aplicacion.use('/api/productores', require('./rutas/productores_rendimiento'));
